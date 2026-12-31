@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private Chat</title>
+<style>
+:root{--bg:#eef4f3;--card:#fff;--ink:#12302f;--mine:#0f6b63;--line:#c9dbd8}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1f1e;--card:#17302e;--ink:#e6f2f0;--mine:#167d73;--line:#2b4a47}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;height:100dvh;margin:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+h1{margin:0;font-size:1.4rem}
+section{display:flex;flex-direction:column;gap:10px;min-height:0}
+#chat{flex:1}
+[hidden]{display:none!important}
+input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{background:var(--mine);color:#fff;border:0}
+#list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.m{align-self:flex-start;max-width:80%;padding:8px 12px;border-radius:14px;background:var(--card);white-space:pre-wrap;overflow-wrap:anywhere}
+.m.me{align-self:flex-end;background:var(--mine);color:#fff}
+form{display:flex;gap:8px}
+form input{flex:1;min-width:0}
+#err{color:#c0392b;margin:0}
+</style>
+</head>
+<body>
+<main>
+<h1>Private Chat</h1>
+<p id="err" role="alert"></p>
+<section id="login">
+  <input id="user" placeholder="Username" autocapitalize="none" autocomplete="username">
+  <input id="pass" type="password" placeholder="Password (kam se kam 6)">
+  <button id="in">Login</button>
+  <button id="up">Naya account banao</button>
+</section>
+<section id="find" hidden>
+  <p id="who"></p>
+  <input id="friend" placeholder="Friend ka username" autocapitalize="none">
+  <button id="open">Chat kholo</button>
+  <button id="out">Logout</button>
+</section>
+<section id="chat" hidden>
+  <button id="back">Back</button>
+  <div id="list"></div>
+  <form id="composer">
+    <input id="text" maxlength="2000" placeholder="Message" autocomplete="off">
+    <button>Send</button>
+  </form>
+</section>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,createUserWithEmailAndPassword,signInWithEmailAndPassword,onAuthStateChanged,signOut}
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,doc,setDoc,getDoc,collection,addDoc,query,orderBy,limitToLast,onSnapshot,serverTimestamp}
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// APNA FIREBASE CONFIG YAHAN PASTE KARO
+const firebaseConfig = {
+  apiKey: "AIzaSyBCnBsNFKmsBRgze1Au812fQ4wtmUWY3aQ",
+  authDomain: "couple-chat-a7ce7.firebaseapp.com",
+  projectId: "couple-chat-a7ce7",
+  appId: "1:500147883945:web:0d564cc294fa1414493eb8"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const show = id => ["login","find","chat"].forEach(s => $(s).hidden = s !== id);
+const fail = m => $("err").textContent = m;
+const name = id => $(id).value.trim().toLowerCase();
+const valid = n => /^[a-z0-9]{3,20}$/.test(n);
+const myName = () => auth.currentUser.email.split("@")[0];
+const run = fn => async e => {
+  e.preventDefault(); fail("");
+  try { await fn(); } catch (x) { fail(x.code || x.message); }
+};
+let stop, chatId;
+
+const enter = fn => run(async () => {
+  if (!valid(name("user"))) return fail("Username: 3-20 letters ya numbers, bina space.");
+  await fn(auth, name("user") + "@users.invalid", $("pass").value);
+  $("pass").value = "";
+});
+$("in").onclick = enter(signInWithEmailAndPassword);
+$("up").onclick = enter(createUserWithEmailAndPassword);
+
+onAuthStateChanged(auth, async user => {
+  stop?.(); $("list").replaceChildren();
+  if (!user) return show("login");
+  try { await setDoc(doc(db, "users", myName()), {uid: user.uid}); }
+  catch (x) { fail(x.code); }
+  $("who").textContent = "Aap: " + myName();
+  show("find");
+});
+
+$("open").onclick = run(async () => {
+  const me = myName(), other = name("friend");
+  if (!valid(other) || other === me) return fail("Friend ka username likho.");
+  if (!(await getDoc(doc(db, "users", other))).exists()) return fail("Yeh username nahi mila.");
+  chatId = [me, other].sort().join("_");
+  show("chat");
+  const q = query(collection(db, "chats", chatId, "messages"), orderBy("at"), limitToLast(100));
+  stop = onSnapshot(q, snap => {
+    $("list").replaceChildren(...snap.docs.map(d => {
+      const div = document.createElement("div");
+      div.className = d.data().from === me ? "m me" : "m";
+      div.textContent = d.data().text;
+      return div;
+    }));
+    $("list").scrollTop = $("list").scrollHeight;
+  }, x => fail(x.code));
+});
+
+$("composer").onsubmit = run(async () => {
+  const text = $("text").value.trim();
+  if (!text) return;
+  $("text").value = "";
+  await addDoc(collection(db, "chats", chatId, "messages"), {from: myName(), text, at: serverTimestamp()});
+});
+$("back").onclick = () => { stop?.(); $("list").replaceChildren(); fail(""); show("find"); };
+$("out").onclick = () => signOut(auth);
+</script>
+</body>
+</html>
